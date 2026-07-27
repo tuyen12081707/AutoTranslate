@@ -11,10 +11,17 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
-## [0.0.3] - 2026-05-22
 
+## [0.0.5] - 2026-07-27
+### Added
+- Added a mode selector: translate only new strings or recheck every string.
+
+### Changed
+- Rechecking all strings now updates existing target translations when their base text has been edited.
+
+## [0.0.4] - 2026-05-22
 ### Fixed
-- 🧩 **Task Warning:** deprecated function URL.<init>(String) -> use URI instead
+- 🧩 **Task Warning:** deprecated function URL.<init>(String)  use URI instead.
 
 ## [0.0.3] - 2026-05-22
 ### Added
@@ -43,5 +50,5 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - 🛡️ Implemented smart diffing: Only missing string keys are translated, safely preserving any existing translations.
 - 📝 Added safe XML appending: New strings are injected just before the `</resources>` tag to preserve existing formatting, spacing, and comments.
 - ⚡ Added background processing with a native IDE progress bar to prevent Android Studio UI from freezing.
-- 🔒 Implemented an anti-spam lock mechanism that disables the translate button while a background task is running.
+- 🔒 Implemented an anti-spam lock mechanism that disables the translation button while a background task is running.
 - 🛠️ Added automatic text escaping for Android-specific special characters (`'`, `"`, `\n`).

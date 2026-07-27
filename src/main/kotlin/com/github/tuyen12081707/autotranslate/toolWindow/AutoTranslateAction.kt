@@ -9,6 +9,7 @@ import com.intellij.openapi.command.WriteCommandAction
 import com.intellij.openapi.progress.ProgressIndicator
 import com.intellij.openapi.progress.ProgressManager
 import com.intellij.openapi.progress.Task
+import com.intellij.openapi.project.Project
 import com.intellij.openapi.ui.Messages
 import com.intellij.openapi.vfs.VirtualFile
 import java.io.InputStreamReader
@@ -22,6 +23,11 @@ class AutoTranslateAction : AnAction() {
 
     @Volatile
     private var isProcessing = false
+
+    private enum class TranslationMode {
+        MISSING_ONLY,
+        REFRESH_ALL,
+    }
 
     override fun actionPerformed(e: AnActionEvent) {
         if (isProcessing) return
@@ -44,6 +50,7 @@ class AutoTranslateAction : AnAction() {
 
         val valuesDir = virtualFile.parent
         val resDir = valuesDir?.parent ?: return
+        val translationMode = chooseTranslationMode(project) ?: return
 
         isProcessing = true
 
@@ -61,7 +68,7 @@ class AutoTranslateAction : AnAction() {
                         return
                     }
 
-                    var totalAdded = 0
+                    var totalTranslated = 0
 
                     for ((index, lang) in TARGET_LANGUAGES.withIndex()) {
                         if (indicator.isCanceled) break
@@ -82,12 +89,15 @@ class AutoTranslateAction : AnAction() {
                             existingFileContent = String(targetFile.contentsToByteArray(), Charsets.UTF_8)
                         }
 
-                        val missingKeys = baseStrings.keys.filter { !targetMap.containsKey(it) }
-                        if (missingKeys.isEmpty()) continue
+                        val keysToTranslate = when (translationMode) {
+                            TranslationMode.MISSING_ONLY -> baseStrings.keys.filter { !targetMap.containsKey(it) }
+                            TranslationMode.REFRESH_ALL -> baseStrings.keys
+                        }
+                        if (keysToTranslate.isEmpty()) continue
 
-                        val newStringsBuilder = StringBuilder()
+                        val translatedStrings = linkedMapOf<String, String>()
 
-                        for (key in missingKeys) {
+                        for (key in keysToTranslate) {
                             if (indicator.isCanceled) break
 
                             val rawOriginalText = baseStrings[key] ?: continue
@@ -99,8 +109,8 @@ class AutoTranslateAction : AnAction() {
                                 val translatedText = callGoogleTranslate(cleanTextToTranslate, lang)
                                 val escapedText = escapeAndroidText(translatedText)
 
-                                newStringsBuilder.append("    <string name=\"$key\">$escapedText</string>\n")
-                                totalAdded++
+                                translatedStrings[key] = escapedText
+                                totalTranslated++
 
                                 Thread.sleep(500)
                             } catch (ex: Exception) {
@@ -110,18 +120,20 @@ class AutoTranslateAction : AnAction() {
 
                         if (indicator.isCanceled) break
 
-                        if (newStringsBuilder.isNotEmpty()) {
+                        if (translatedStrings.isNotEmpty()) {
                             ApplicationManager.getApplication().invokeAndWait {
                                 WriteCommandAction.runWriteCommandAction(project) {
                                     try {
                                         val dir = resDir.findChild(targetDirName) ?: resDir.createChildDirectory(this, targetDirName)
                                         val file = dir.findChild(fileName) ?: dir.createChildData(this, fileName)
 
-                                        val endTagIndex = existingFileContent.lastIndexOf("</resources>")
-                                        val updatedContent = if (endTagIndex != -1) {
-                                            existingFileContent.substring(0, endTagIndex) + newStringsBuilder.toString() + existingFileContent.substring(endTagIndex)
-                                        } else {
-                                            existingFileContent + "\n" + newStringsBuilder.toString() + "\n</resources>"
+                                        var updatedContent = existingFileContent
+                                        for ((key, translatedText) in translatedStrings) {
+                                            updatedContent = if (targetMap.containsKey(key)) {
+                                                replaceStringValue(updatedContent, key, translatedText)
+                                            } else {
+                                                appendString(updatedContent, key, translatedText)
+                                            }
                                         }
 
                                         file.setBinaryContent(updatedContent.toByteArray(Charsets.UTF_8))
@@ -135,7 +147,12 @@ class AutoTranslateAction : AnAction() {
 
                     if (!indicator.isCanceled) {
                         ApplicationManager.getApplication().invokeLater {
-                            Messages.showInfoMessage("Đã thêm $totalAdded chuỗi mới!", "Dịch Thành Công")
+                            val modeSummary = if (translationMode == TranslationMode.MISSING_ONLY) {
+                                "new strings"
+                            } else {
+                                "strings (including updated source text)"
+                            }
+                            Messages.showInfoMessage("Translated $totalTranslated $modeSummary.", "Translation Complete")
                         }
                     }
 
@@ -155,6 +172,43 @@ class AutoTranslateAction : AnAction() {
     override fun update(e: AnActionEvent) {
         e.presentation.isVisible = true
         e.presentation.isEnabled = !isProcessing
+    }
+
+    private fun chooseTranslationMode(project: Project): TranslationMode? {
+        val choice = Messages.showDialog(
+            project,
+            "Choose how to update language files. Recheck all overwrites existing translations with fresh translations from the base strings.xml.",
+            "Auto Translate Strings",
+            arrayOf("Translate new strings only", "Recheck all strings"),
+            0,
+            Messages.getQuestionIcon(),
+        )
+        return when (choice) {
+            0 -> TranslationMode.MISSING_ONLY
+            1 -> TranslationMode.REFRESH_ALL
+            else -> null
+        }
+    }
+
+    private fun appendString(content: String, key: String, translatedText: String): String {
+        val newString = "    <string name=\"$key\">$translatedText</string>\n"
+        val endTagIndex = content.lastIndexOf("</resources>")
+        return if (endTagIndex != -1) {
+            content.substring(0, endTagIndex) + newString + content.substring(endTagIndex)
+        } else {
+            "$content\n$newString</resources>"
+        }
+    }
+
+    private fun replaceStringValue(content: String, key: String, translatedText: String): String {
+        val escapedKey = Regex.escape(key)
+        val stringElement = Regex(
+            """(<string\b(?=[^>]*\bname\s*=\s*"$escapedKey")[^>]*>).*?(</string>)""",
+            RegexOption.DOT_MATCHES_ALL,
+        )
+        return stringElement.replaceFirst(content) { match ->
+            match.groupValues[1] + translatedText + match.groupValues[2]
+        }
     }
 
     // ==========================================
